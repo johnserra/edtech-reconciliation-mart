@@ -1,0 +1,2 @@
+enrollment_id,student_id,course_id,course_track,cohort_id,enrolled_at_local,timezone_name,list_tuition_usd,enrollment_status,lessons_completed,total_lessons,updated_at_utc
+E1,S1,C1,Data Analytics,2025-Q1-A,2025-02-01 01:00:00,Europe/Istanbul,1000.00,active,2,10,2025-02-28T12:00:00Z

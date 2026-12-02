@@ -1,0 +1,4 @@
+reconciliation_month_utc,course_track,new_enrollments,naive_join_tuition_usd,list_tuition_usd,discount_usd,unpaid_change_usd,refund_usd,chargeback_usd,net_cash_usd,local_minus_utc_tuition_usd
+2025-01-01,Data Analytics,1,2000,1000,-100,400,0,0,500,-1000
+2025-02-01,Data Analytics,0,0,0,0,-400,-50,0,350,1000
+2025-02-01,Unassigned,0,0,0,0,0,-15,0,-15,0

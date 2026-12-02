@@ -1,0 +1,29 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# dbt
+dbt_project/target/
+dbt_project/dbt_packages/
+dbt_project/logs/
+profiles.yml
+
+# Credentials & secrets (NEVER commit GCP service-account keys)
+*.json.key
+*service-account*.json
+*credentials*.json
+.env
+.env.*
+
+# Generated raw/export data files (regenerate deterministically via scripts/)
+data/raw/
+data/exports/
+*.parquet
+*.csv
+!dbt_project/seeds/*.csv
+
+# OS / Editor
+.DS_Store
+Thumbs.db
