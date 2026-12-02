@@ -3,7 +3,7 @@
 ## Week 1 — MVP with Core Metrics (`BigQuery` + `dbt Core`)
 
 ### Days 1–2: Environment, BigQuery & Synthetic Data
-- [ ] Initialize git repo in `/home/johnserra/Projects/edtech-reconciliation-mart` and create public GitHub repository
+- [x] Initialize git repo in `/home/johnserra/Projects/edtech-reconciliation-mart` and create public GitHub repository
 - [ ] Create Google Cloud project + BigQuery dataset (`raw_edtech` and `analytics_edtech`)
 - [ ] Decide BigQuery mode: card-free Sandbox vs. Free Tier with `$1` billing budget alert (see `PROJECT_SPEC.md` §5)
 - [ ] Create Python virtual environment (`uv venv` or `python3 -m venv .venv`) and install `dbt-bigquery`, `google-cloud-bigquery`, `pandas`, `numpy`, `pyarrow`
