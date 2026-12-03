@@ -1,0 +1,319 @@
+version: 2
+
+models:
+  - name: stg_lms_enrollments
+    description: "Cleaned LMS enrollments with once-parsed civil local datetime, derived local reporting month, and DST-aware UTC enrollment timestamps."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          name: stg_lms_enrollments_positive_tuition_and_valid_lessons
+          description: "Enforces positive list tuition and valid non-negative lesson progress bounds."
+          arguments:
+            expression: >-
+              coalesce(
+                list_tuition_usd > numeric '0'
+                and lessons_completed >= 0
+                and total_lessons > 0
+                and lessons_completed <= total_lessons,
+                false
+              )
+    columns:
+      - name: enrollment_sk
+        description: "Deterministic surrogate key derived from enrollment_id."
+        data_tests:
+          - unique
+          - not_null
+      - name: enrollment_id
+        description: "Natural LMS enrollment identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: student_id
+        description: "Natural student identifier."
+        data_tests:
+          - not_null
+      - name: course_id
+        description: "Natural course identifier."
+        data_tests:
+          - not_null
+      - name: course_track
+        description: "Course curriculum track."
+        data_tests:
+          - not_null
+      - name: cohort_id
+        description: "Academic cohort identifier."
+        data_tests:
+          - not_null
+      - name: enrolled_at_local
+        description: "Raw civil local datetime string in YYYY-MM-DD HH:MM:SS format without UTC offset."
+        data_tests:
+          - not_null
+      - name: timezone_name
+        description: "Required IANA timezone name for the enrollment local timestamp."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['America/New_York', 'Europe/Istanbul']
+      - name: enrolled_datetime_local
+        description: "Parsed offset-free civil local DATETIME."
+        data_tests:
+          - not_null
+      - name: enrolled_month_local
+        description: "First day of the civil local enrollment month."
+        data_tests:
+          - not_null
+      - name: enrolled_at_utc
+        description: "Enrollment timestamp converted from civil local time and IANA timezone to UTC."
+        data_tests:
+          - not_null
+      - name: enrolled_date_utc
+        description: "UTC calendar date of enrollment."
+        data_tests:
+          - not_null
+      - name: enrolled_month_utc
+        description: "First day of the UTC calendar month of enrollment."
+        data_tests:
+          - not_null
+      - name: list_tuition_usd
+        description: "Published list tuition in USD for the enrollment."
+        data_tests:
+          - not_null
+      - name: enrollment_status
+        description: "Standardized enrollment status."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['active', 'completed', 'dropped', 'refunded']
+      - name: lessons_completed
+        description: "Number of lessons completed as of extract."
+        data_tests:
+          - not_null
+      - name: total_lessons
+        description: "Total lessons in the course."
+        data_tests:
+          - not_null
+      - name: updated_at_utc
+        description: "Last LMS update timestamp in UTC."
+        data_tests:
+          - not_null
+
+  - name: stg_billing_invoices
+    description: "Deduplicated billing events at one row per immutable invoice_event_id, keeping the earliest webhook receipt and recording excess retry deliveries."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          name: stg_billing_invoices_valid_amount_sign_by_event_type
+          description: "Enforces negative amount_usd for refunds, discounts, and chargebacks, and positive amount_usd for invoices and payments."
+          arguments:
+            expression: >-
+              coalesce(
+                (event_type in ('refund', 'discount', 'chargeback') and amount_usd < numeric '0')
+                or (event_type in ('invoice', 'payment') and amount_usd > numeric '0'),
+                false
+              )
+    columns:
+      - name: billing_event_sk
+        description: "Deterministic surrogate key derived from invoice_event_id."
+        data_tests:
+          - unique
+          - not_null
+      - name: invoice_event_id
+        description: "Immutable billing business event identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: enrollment_id
+        description: "Foreign key to LMS enrollment; nullable for orphan refunds."
+      - name: student_id
+        description: "Student identifier reported by billing."
+        data_tests:
+          - not_null
+      - name: event_type
+        description: "Standardized billing event type."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['invoice', 'payment', 'discount', 'refund', 'chargeback']
+      - name: installment_number
+        description: "Installment sequence number."
+        data_tests:
+          - not_null
+      - name: amount_usd
+        description: "Signed USD amount (negative for discounts, refunds, and chargebacks)."
+        data_tests:
+          - not_null
+      - name: currency
+        description: "ISO currency code."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['USD']
+      - name: event_timestamp_utc
+        description: "Business event occurrence timestamp in UTC."
+        data_tests:
+          - not_null
+      - name: event_date_utc
+        description: "UTC calendar date of the billing event."
+        data_tests:
+          - not_null
+      - name: event_month_utc
+        description: "First day of the UTC calendar month of the billing event."
+        data_tests:
+          - not_null
+      - name: first_webhook_received_at_utc
+        description: "Earliest webhook delivery timestamp in UTC for this event."
+        data_tests:
+          - not_null
+      - name: delivery_count
+        description: "Total raw webhook deliveries received for this invoice_event_id."
+        data_tests:
+          - not_null
+      - name: excess_delivery_count
+        description: "Number of duplicate webhook deliveries beyond the first receipt (delivery_count - 1)."
+        data_tests:
+          - not_null
+
+  - name: stg_crm_leads
+    description: "Standardized CRM lead records with normalized acquisition channels and numeric acquisition costs."
+    data_tests:
+      - dbt_utils.expression_is_true:
+          name: stg_crm_leads_nonnegative_cost_and_converted_student_id
+          description: "Enforces non-negative acquisition cost and requires student_id on converted leads."
+          arguments:
+            expression: >-
+              coalesce(
+                acquisition_cost_usd >= numeric '0'
+                and (not is_converted or student_id is not null),
+                false
+              )
+    columns:
+      - name: lead_sk
+        description: "Deterministic surrogate key derived from lead_id."
+        data_tests:
+          - unique
+          - not_null
+      - name: lead_id
+        description: "Natural CRM lead identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: student_id
+        description: "Student identifier populated upon conversion; null while unconverted."
+      - name: acquisition_channel
+        description: "Standardized marketing acquisition channel."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Organic Search', 'LinkedIn', 'YouTube', 'Referral', 'Paid Search']
+      - name: acquisition_cost_usd
+        description: "Acquisition cost attributed to the lead in USD."
+        data_tests:
+          - not_null
+      - name: lead_created_at_utc
+        description: "Lead creation timestamp in UTC."
+        data_tests:
+          - not_null
+      - name: lead_created_month_utc
+        description: "First day of the UTC calendar month of lead creation."
+        data_tests:
+          - not_null
+      - name: converted_at_utc
+        description: "Conversion timestamp in UTC; null when unconverted."
+      - name: is_converted
+        description: "Boolean flag indicating whether the lead has converted."
+        data_tests:
+          - not_null
+
+unit_tests:
+  - name: ut_stg_lms_enrollments_civil_month_drift
+    description: "Verifies both directions of civil-month drift on the fixture target (Europe/Istanbul early-month -> prior UTC month; America/New_York late-month -> next UTC month)."
+    model: stg_lms_enrollments
+    config:
+      enabled: "{{ target.name == 'fixture' }}"
+    given:
+      - input: ref('fixture_enrollments')
+        rows:
+          - enrollment_id: E_IST
+            student_id: S_IST
+            course_id: C1
+            course_track: Data Analytics
+            cohort_id: 2025-Q1-A
+            enrolled_at_local: "2025-02-01 01:00:00"
+            timezone_name: Europe/Istanbul
+            list_tuition_usd: 1000.00
+            enrollment_status: active
+            lessons_completed: 2
+            total_lessons: 10
+            updated_at_utc: "2025-02-28 12:00:00 UTC"
+          - enrollment_id: E_NYC
+            student_id: S_NYC
+            course_id: C1
+            course_track: Business English
+            cohort_id: 2025-Q3-A
+            enrolled_at_local: "2025-07-31 23:30:00"
+            timezone_name: America/New_York
+            list_tuition_usd: 1200.00
+            enrollment_status: active
+            lessons_completed: 1
+            total_lessons: 10
+            updated_at_utc: "2025-08-05 12:00:00 UTC"
+    expect:
+      rows:
+        - enrollment_id: E_IST
+          enrolled_month_local: "2025-02-01"
+          enrolled_at_utc: "2025-01-31 22:00:00 UTC"
+          enrolled_date_utc: "2025-01-31"
+          enrolled_month_utc: "2025-01-01"
+        - enrollment_id: E_NYC
+          enrolled_month_local: "2025-07-01"
+          enrolled_at_utc: "2025-08-01 03:30:00 UTC"
+          enrolled_date_utc: "2025-08-01"
+          enrolled_month_utc: "2025-08-01"
+
+  - name: ut_stg_lms_enrollments_civil_month_drift_raw
+    description: "Verifies both directions of civil-month drift against raw_lms_enrollments on non-fixture targets."
+    model: stg_lms_enrollments
+    config:
+      enabled: "{{ target.name != 'fixture' }}"
+    given:
+      - input: source('raw_edtech', 'raw_lms_enrollments')
+        rows:
+          - enrollment_id: E_IST
+            student_id: S_IST
+            course_id: C1
+            course_track: Data Analytics
+            cohort_id: 2025-Q1-A
+            enrolled_at_local: "2025-02-01 01:00:00"
+            timezone_name: Europe/Istanbul
+            list_tuition_usd: 1000.00
+            enrollment_status: active
+            lessons_completed: 2
+            total_lessons: 10
+            updated_at_utc: "2025-02-28 12:00:00 UTC"
+          - enrollment_id: E_NYC
+            student_id: S_NYC
+            course_id: C1
+            course_track: Business English
+            cohort_id: 2025-Q3-A
+            enrolled_at_local: "2025-07-31 23:30:00"
+            timezone_name: America/New_York
+            list_tuition_usd: 1200.00
+            enrollment_status: active
+            lessons_completed: 1
+            total_lessons: 10
+            updated_at_utc: "2025-08-05 12:00:00 UTC"
+    expect:
+      rows:
+        - enrollment_id: E_IST
+          enrolled_month_local: "2025-02-01"
+          enrolled_at_utc: "2025-01-31 22:00:00 UTC"
+          enrolled_date_utc: "2025-01-31"
+          enrolled_month_utc: "2025-01-01"
+        - enrollment_id: E_NYC
+          enrolled_month_local: "2025-07-01"
+          enrolled_at_utc: "2025-08-01 03:30:00 UTC"
+          enrolled_date_utc: "2025-08-01"
+          enrolled_month_utc: "2025-08-01"

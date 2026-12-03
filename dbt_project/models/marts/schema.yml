@@ -1,0 +1,229 @@
+version: 2
+
+models:
+  - name: dim_students
+    description: "Student dimension at one row per student_id with earliest converted CRM lead attribution and lifetime LMS/cash rollups."
+    columns:
+      - name: student_sk
+        description: "Deterministic surrogate key derived from student_id."
+        data_tests:
+          - unique
+          - not_null
+      - name: student_id
+        description: "Natural student identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: acquisition_channel
+        description: "Earliest converted CRM acquisition channel, or 'Direct / Unattributed'."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Organic Search', 'LinkedIn', 'YouTube', 'Referral', 'Paid Search', 'Direct / Unattributed']
+      - name: enrollment_count
+        description: "Total LMS enrollments for the student."
+        data_tests:
+          - not_null
+      - name: lifetime_list_tuition_usd
+        description: "Total list tuition across all enrollments for the student."
+        data_tests:
+          - not_null
+      - name: lifetime_net_cash_usd
+        description: "Total matched lifetime net cash collected across all enrollments for the student."
+        data_tests:
+          - not_null
+
+  - name: dim_courses
+    description: "Course dimension at one row per course_id."
+    columns:
+      - name: course_sk
+        description: "Deterministic surrogate key derived from course_id."
+        data_tests:
+          - unique
+          - not_null
+      - name: course_id
+        description: "Natural course identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: course_track
+        description: "Curriculum track for the course."
+        data_tests:
+          - not_null
+      - name: total_lessons
+        description: "Total lessons configured for the course."
+        data_tests:
+          - not_null
+
+  - name: fct_enrollments
+    description: "Grain-safe enrollment fact table at one row per enrollment_id joined to lifetime billing totals, partitioned by enrolled_date_utc and clustered by course_track and cohort_id."
+    columns:
+      - name: enrollment_sk
+        description: "Deterministic surrogate key derived from enrollment_id."
+        data_tests:
+          - unique
+          - not_null
+      - name: enrollment_id
+        description: "Natural enrollment identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: student_sk
+        description: "Foreign surrogate key to dim_students."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_students')
+                field: student_sk
+      - name: course_sk
+        description: "Foreign surrogate key to dim_courses."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_courses')
+                field: course_sk
+      - name: enrolled_date_utc
+        description: "UTC calendar date of enrollment (BigQuery partition key)."
+        data_tests:
+          - not_null
+      - name: enrolled_month_utc
+        description: "First day of the UTC enrollment month."
+        data_tests:
+          - not_null
+      - name: enrolled_month_local
+        description: "First day of the civil local enrollment month."
+        data_tests:
+          - not_null
+      - name: timezone_name
+        description: "IANA timezone name of the raw enrollment timestamp."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['America/New_York', 'Europe/Istanbul']
+      - name: enrollment_status
+        description: "Current enrollment status."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['active', 'completed', 'dropped', 'refunded']
+      - name: is_current_active
+        description: "True when enrollment_status = 'active'."
+        data_tests:
+          - not_null
+      - name: is_completed
+        description: "True when enrollment_status = 'completed'."
+        data_tests:
+          - not_null
+      - name: list_tuition_usd
+        description: "Published list tuition for the enrollment."
+        data_tests:
+          - not_null
+      - name: lifetime_net_cash_usd
+        description: "Lifetime net cash collected for the enrollment."
+        data_tests:
+          - not_null
+
+  - name: fct_lead_conversion
+    description: "CRM lead funnel fact table at one row per UTC lead-creation month and acquisition channel, including unconverted leads and earliest-conversion student counts."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - lead_created_month_utc
+              - acquisition_channel
+    columns:
+      - name: lead_cohort_sk
+        description: "Deterministic surrogate key for (lead_created_month_utc, acquisition_channel)."
+        data_tests:
+          - unique
+          - not_null
+      - name: lead_created_month_utc
+        description: "First day of the UTC lead-creation month."
+        data_tests:
+          - not_null
+      - name: acquisition_channel
+        description: "Standardized CRM acquisition channel."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Organic Search', 'LinkedIn', 'YouTube', 'Referral', 'Paid Search']
+      - name: lead_count
+        description: "Total leads created in the month and channel."
+        data_tests:
+          - not_null
+      - name: converted_lead_count
+        description: "Total leads in the cohort with a conversion timestamp as of extract time."
+        data_tests:
+          - not_null
+      - name: newly_acquired_student_count
+        description: "Distinct students whose earliest conversion (ties broken by lead_id) belongs to this lead cohort."
+        data_tests:
+          - not_null
+      - name: total_acquisition_cost_usd
+        description: "Sum of acquisition cost across all leads in the cohort."
+        data_tests:
+          - not_null
+
+  - name: fct_revenue_reconciliation
+    description: "Monthly executive revenue reconciliation mart at one row per UTC calendar month and course track, uniting enrollment, local-month diagnostic, and billing event keys."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - reconciliation_month_utc
+              - course_track
+    columns:
+      - name: reconciliation_sk
+        description: "Deterministic surrogate key for (reconciliation_month_utc, course_track)."
+        data_tests:
+          - unique
+          - not_null
+      - name: reconciliation_month_utc
+        description: "First day of the UTC reporting month."
+        data_tests:
+          - not_null
+      - name: course_track
+        description: "Course track or 'Unassigned' for orphan billing events."
+        data_tests:
+          - not_null
+      - name: new_enrollments
+        description: "Count of LMS enrollments in the UTC reporting month."
+        data_tests:
+          - not_null
+      - name: naive_join_tuition_usd
+        description: "Overstated list tuition produced by a naive left join to deduplicated payment events."
+        data_tests:
+          - not_null
+      - name: list_tuition_usd
+        description: "Grain-safe LMS list tuition in the UTC reporting month."
+        data_tests:
+          - not_null
+      - name: net_cash_usd
+        description: "Net cash collected in the UTC event month (payments + signed refunds + signed chargebacks)."
+        data_tests:
+          - not_null
+      - name: bridge_residual_usd
+        description: "Net cash less tuition-bridge predicted cash."
+        data_tests:
+          - not_null
+      - name: orphan_event_count
+        description: "Count of orphan billing events in the month and track."
+        data_tests:
+          - not_null
+      - name: excess_delivery_count
+        description: "Count of duplicate webhook retry deliveries suppressed in staging for the month and track."
+        data_tests:
+          - not_null
+      - name: reconciliation_status
+        description: "Row status: action_required, variance_explained, or reconciled."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['action_required', 'variance_explained', 'reconciled']

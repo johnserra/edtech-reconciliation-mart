@@ -1,0 +1,176 @@
+version: 2
+
+models:
+  - name: int_billing_events_attributed
+    description: "Deduplicated billing events left-joined to LMS enrollments for course track attribution and orphan classification."
+    columns:
+      - name: invoice_event_id
+        description: "Immutable billing business event identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: enrollment_id
+        description: "Enrollment identifier; validated against stg_lms_enrollments for non-orphan events."
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('stg_lms_enrollments')
+                field: enrollment_id
+              config:
+                where: "not is_orphan"
+      - name: is_orphan
+        description: "True when enrollment_id is null or does not exist in stg_lms_enrollments."
+        data_tests:
+          - not_null
+      - name: orphan_reason_code
+        description: "Orphan classification reason code for unmatched billing events; null when matched."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['missing_enrollment_id', 'unknown_enrollment_id']
+              config:
+                where: "is_orphan"
+      - name: course_track
+        description: "Course track attributed from LMS enrollment, or 'Unassigned' for orphan events."
+        data_tests:
+          - not_null
+      - name: event_type
+        description: "Standardized billing event type."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['invoice', 'payment', 'discount', 'refund', 'chargeback']
+
+  - name: int_orphan_billing_events
+    description: "Isolated billing events without a valid LMS enrollment match, surfaced with reason code and reserved track 'Unassigned'."
+    columns:
+      - name: invoice_event_id
+        description: "Immutable billing business event identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: orphan_reason_code
+        description: "Why the billing event failed LMS enrollment attribution."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['missing_enrollment_id', 'unknown_enrollment_id']
+      - name: course_track
+        description: "Reserved track bucket for orphan billing events."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Unassigned']
+      - name: event_type
+        description: "Billing event type; only non-null 'refund' events are valid orphans."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['refund']
+      - name: amount_usd
+        description: "Signed orphan event amount in USD."
+        data_tests:
+          - not_null
+      - name: event_month_utc
+        description: "UTC calendar month of the orphan billing event."
+        data_tests:
+          - not_null
+
+  - name: int_enrollment_revenue_bridge
+    description: "Lifetime billing totals aggregated to one row per matched LMS enrollment to prevent installment fan-out."
+    columns:
+      - name: enrollment_id
+        description: "LMS enrollment identifier."
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_lms_enrollments')
+                field: enrollment_id
+      - name: billing_event_count
+        description: "Count of distinct matched billing events for the enrollment."
+        data_tests:
+          - not_null
+      - name: payment_event_count
+        description: "Count of distinct payment events for the enrollment."
+        data_tests:
+          - not_null
+      - name: lifetime_net_cash_usd
+        description: "Lifetime payments plus signed refunds and chargebacks for the enrollment."
+        data_tests:
+          - not_null
+
+unit_tests:
+  - name: ut_int_orphan_billing_events_attribution
+    description: "Verifies missing and unknown enrollment IDs route to course_track = 'Unassigned' with proper reason codes even when student_id is known."
+    model: int_billing_events_attributed
+    given:
+      - input: ref('stg_lms_enrollments')
+        rows:
+          - enrollment_id: E1
+            student_id: S1
+            course_track: Data Analytics
+            enrolled_month_utc: "2025-01-01"
+      - input: ref('stg_billing_invoices')
+        rows:
+          - billing_event_sk: sk_p1
+            invoice_event_id: P1
+            enrollment_id: E1
+            student_id: S1
+            event_type: payment
+            installment_number: 1
+            amount_usd: 500.00
+            currency: USD
+            event_timestamp_utc: "2025-01-31 23:58:00 UTC"
+            event_date_utc: "2025-01-31"
+            event_month_utc: "2025-01-01"
+            first_webhook_received_at_utc: "2025-02-01 00:01:00 UTC"
+            delivery_count: 1
+            excess_delivery_count: 0
+          - billing_event_sk: sk_r3
+            invoice_event_id: R3
+            enrollment_id: null
+            student_id: S1
+            event_type: refund
+            installment_number: 2
+            amount_usd: -15.00
+            currency: USD
+            event_timestamp_utc: "2025-02-06 10:00:00 UTC"
+            event_date_utc: "2025-02-06"
+            event_month_utc: "2025-02-01"
+            first_webhook_received_at_utc: "2025-02-06 10:01:00 UTC"
+            delivery_count: 1
+            excess_delivery_count: 0
+          - billing_event_sk: sk_r4
+            invoice_event_id: R4
+            enrollment_id: E_UNKNOWN
+            student_id: S1
+            event_type: refund
+            installment_number: 1
+            amount_usd: -20.00
+            currency: USD
+            event_timestamp_utc: "2025-02-07 10:00:00 UTC"
+            event_date_utc: "2025-02-07"
+            event_month_utc: "2025-02-01"
+            first_webhook_received_at_utc: "2025-02-07 10:01:00 UTC"
+            delivery_count: 1
+            excess_delivery_count: 0
+    expect:
+      rows:
+        - invoice_event_id: P1
+          is_orphan: false
+          orphan_reason_code: null
+          course_track: Data Analytics
+        - invoice_event_id: R3
+          is_orphan: true
+          orphan_reason_code: missing_enrollment_id
+          course_track: Unassigned
+        - invoice_event_id: R4
+          is_orphan: true
+          orphan_reason_code: unknown_enrollment_id
+          course_track: Unassigned
