@@ -41,5 +41,5 @@
 
 ### Days 13–14: Walkthrough, Postmortem & Career-Ops Integration
 - [ ] Record a 2-minute walkthrough video (30s Tableau Reconciliation tab → 45s `dbt docs` lineage DAG → 45s singular `dbt` test + BigQuery bytes-scanned benchmark)
-- [ ] Complete `POSTMORTEM.md` with honest trade-offs and lessons learned
+- [x] Complete `POSTMORTEM.md` with honest trade-offs and lessons learned
 - [ ] Return to `career-ops` and run `/career-ops add` with the live URLs and verified metrics to update `cv.md` and `article-digest.md`

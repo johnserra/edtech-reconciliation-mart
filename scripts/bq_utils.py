@@ -8,7 +8,7 @@ from pathlib import Path
 from google.cloud import bigquery
 from google.oauth2 import service_account
 
-DEFAULT_PROJECT = "johnserra"
+DEFAULT_PROJECT = (os.environ.get("GCP_PROJECT_ID") or "").strip() or "johnserra"
 DEFAULT_LOCATION = "US"
 RAW_DATASET = "raw_edtech"
 ANALYTICS_DATASET = "analytics_edtech"

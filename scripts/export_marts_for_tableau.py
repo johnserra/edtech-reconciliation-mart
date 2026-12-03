@@ -33,11 +33,12 @@ from typing import Any
 from google.cloud import bigquery
 
 from bq_utils import ANALYTICS_DATASET, DEFAULT_PROJECT, build_client
+from xlsx_exporter import XLSX_FILENAME, write_xlsx_bundle
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT_ROOT = REPO_ROOT / "data" / "exports"
 DEFAULT_DBT_TARGET_DIR = REPO_ROOT / "dbt_project" / "target"
-DEFAULT_GITHUB_REPO = "johnserra/edtech-reconciliation-mart"
+DEFAULT_GITHUB_REPO = (os.environ.get("GITHUB_REPO") or "").strip() or "johnserra/edtech-reconciliation-mart"
 DEFAULT_GITHUB_BRANCH = "main"
 DEFAULT_GITHUB_REF = f"refs/heads/{DEFAULT_GITHUB_BRANCH}"
 DEFAULT_GITHUB_WORKFLOW = "dbt_ci.yml"
@@ -47,6 +48,15 @@ ALLOWED_CI_EVENTS: tuple[str, ...] = ("push", "workflow_dispatch")
 _ALLOWED_TEST_STATUSES = frozenset({"pass", "warn", "fail", "error", "skipped"})
 _GITHUB_DIGITS_RE = re.compile(r"^[1-9][0-9]*$")
 _GITHUB_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_GITHUB_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _validate_github_repo_slug(repo: str) -> str:
+    """Validate and normalize a GitHub `OWNER/REPO` slug."""
+    cleaned = repo.strip() if isinstance(repo, str) else ""
+    if not _GITHUB_REPO_RE.fullmatch(cleaned):
+        raise ValueError(f"Invalid GitHub repository {repo!r}; expected 'OWNER/REPO'")
+    return cleaned
 
 
 @dataclasses.dataclass(frozen=True)
@@ -183,28 +193,38 @@ MART_SPECS: tuple[MartTableSpec, ...] = (
     ),
 )
 
-DBT_SUMMARY_COLUMNS: tuple[str, ...] = (
-    "run_source",
-    "github_run_id",
-    "github_sha",
-    "dbt_invocation_id",
-    "dbt_version",
-    "dbt_command",
-    "target_name",
-    "dbt_run_generated_at_utc",
-    "last_ci_run_at_utc",
-    "last_ci_run_date_utc",
-    "total_models_in_manifest",
-    "models_built_count",
-    "data_tests_total",
-    "unit_tests_total",
-    "total_tests",
-    "passed_tests",
-    "warned_tests",
-    "failed_tests",
-    "errored_tests",
-    "skipped_tests",
-    "test_pass_rate",
+DBT_SUMMARY_COLUMN_SPECS: tuple[tuple[str, str], ...] = (
+    ("run_source", "STRING"),
+    ("github_run_id", "STRING"),
+    ("github_sha", "STRING"),
+    ("dbt_invocation_id", "STRING"),
+    ("dbt_version", "STRING"),
+    ("dbt_command", "STRING"),
+    ("target_name", "STRING"),
+    ("dbt_run_generated_at_utc", "TIMESTAMP"),
+    ("last_ci_run_at_utc", "TIMESTAMP"),
+    ("last_ci_run_date_utc", "DATE"),
+    ("total_models_in_manifest", "INT64"),
+    ("models_built_count", "INT64"),
+    ("data_tests_total", "INT64"),
+    ("unit_tests_total", "INT64"),
+    ("total_tests", "INT64"),
+    ("passed_tests", "INT64"),
+    ("warned_tests", "INT64"),
+    ("failed_tests", "INT64"),
+    ("errored_tests", "INT64"),
+    ("skipped_tests", "INT64"),
+    ("test_pass_rate", "NUMERIC"),
+)
+
+DBT_SUMMARY_COLUMNS: tuple[str, ...] = tuple(col for col, _ in DBT_SUMMARY_COLUMN_SPECS)
+
+ALL_TABLEAU_SHEET_SPECS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
+    *(
+        (spec.table_name, spec.csv_filename, spec.columns)
+        for spec in MART_SPECS
+    ),
+    ("dbt_run_summary", "dbt_run_summary.csv", DBT_SUMMARY_COLUMN_SPECS),
 )
 
 
@@ -377,6 +397,7 @@ def _validate_ci_provenance(
     expected_github_ref: str,
 ) -> tuple[str, str]:
     """Validate GitHub Actions CI provenance metadata paired with dbt dev test artifacts."""
+    expected_github_repo = _validate_github_repo_slug(expected_github_repo)
     ci_meta = json.loads(ci_meta_path.read_text(encoding="utf-8"))
     if ci_meta.get("github_repository") != expected_github_repo:
         raise AssertionError(
@@ -691,6 +712,7 @@ def _inspect_github_run(
     runner: Callable[..., subprocess.CompletedProcess[str]],
 ) -> VerifiedGitHubRun:
     """Inspect a specific GitHub Actions run via `gh api` and enforce full eligibility rules."""
+    repo = _validate_github_repo_slug(repo)
     resolved_run_id = str(run_id)
     if not _GITHUB_DIGITS_RE.fullmatch(resolved_run_id):
         raise ValueError(f"Invalid GitHub run ID {resolved_run_id!r}")
@@ -733,6 +755,7 @@ def fetch_latest_ci_artifacts(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> Path:
     """Download retained GitHub Actions `dbt-dev-test-artifacts` into a fresh directory."""
+    repo = _validate_github_repo_slug(repo)
     if dest_dir.exists() or dest_dir.is_symlink():
         raise FileExistsError(f"Refusing to overwrite existing artifact directory: {dest_dir}")
 
@@ -1066,6 +1089,8 @@ def run_export(
 ) -> dict[str, Any]:
     """Export all 5 marts + `dbt_run_summary.csv` atomically to a versioned folder and update `latest`."""
     should_fetch_ci = fetch_latest_ci or (github_run_id is not None)
+    if require_ci_provenance or should_fetch_ci:
+        github_repo = _validate_github_repo_slug(github_repo)
     if should_fetch_ci and not require_ci_provenance:
         raise ValueError("Cannot combine --fetch-latest-ci or --github-run-id with --allow-local-dbt-run")
     if should_fetch_ci and dbt_target_dir is not None:
@@ -1168,6 +1193,12 @@ def run_export(
             "sha256": summary_sha,
         }
 
+        xlsx_meta = write_xlsx_bundle(
+            staging_dir,
+            staging_dir / XLSX_FILENAME,
+            ALL_TABLEAU_SHEET_SPECS,
+        )
+
         manifest_payload: dict[str, Any] = {
             "export_id": export_id,
             "exported_at_utc": _format_utc_iso(exported_at),
@@ -1183,6 +1214,7 @@ def run_export(
             "project": project,
             "dataset": dataset,
             "files": files_manifest,
+            "xlsx_workbook": xlsx_meta,
         }
         (staging_dir / "export_manifest.json").write_text(
             json.dumps(manifest_payload, indent=2) + "\n",
@@ -1269,6 +1301,12 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Exported version {result['export_id']} -> {result['latest_symlink']}")
     for filename, meta in result["files"].items():
         print(f"  - {filename}: {meta['rows']:,} rows (sha256={meta['sha256'][:12]}...)")
+    xlsx_meta = result["xlsx_workbook"]
+    print(
+        f"  - {xlsx_meta['filename']}: {xlsx_meta['total_rows']:,} rows across "
+        f"{len(xlsx_meta['sheets'])} sheets ({xlsx_meta['size_bytes'] / (1024 * 1024):.2f} MB, "
+        f"sha256={xlsx_meta['sha256'][:12]}...)"
+    )
 
 
 if __name__ == "__main__":

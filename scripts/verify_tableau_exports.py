@@ -11,8 +11,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
-from datetime import UTC, date, datetime
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -23,6 +26,7 @@ from google.cloud import bigquery
 
 import ci_bigquery_fixture_dataset as ci_helper
 import export_marts_for_tableau as exporter
+import xlsx_exporter
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "dbt_ci.yml"
@@ -381,6 +385,7 @@ def test_workflow_and_requirements_offline() -> None:
         assert installed_ver == expected_ver, f"{pkg}: installed={installed_ver}, pinned={expected_ver}"
 
     workflow = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    assert workflow.get("env", {}).get("GCP_PROJECT_ID") == "${{ vars.GCP_PROJECT_ID || 'johnserra' }}"
     steps = workflow["jobs"]["validate"]["steps"]
 
     setup_python_steps = [s for s in steps if s.get("uses", "").startswith("actions/setup-python@")]
@@ -1078,6 +1083,68 @@ def test_github_ci_run_selection_offline() -> None:
             ValueError,
             "empty github_run_id",
         )
+        for bad_repo in ("not-a-repo-slug", ""):
+            _expect_raises(
+                lambda r=bad_repo: exporter.run_export(
+                    output_root=root / f"bad_repo_{len(r)}",
+                    project="fake-project",
+                    github_repo=r,
+                    github_run_id="123",
+                    client=good_client,
+                ),
+                ValueError,
+                f"invalid github_repo {bad_repo!r}",
+            )
+
+        # 5. Fork CI export with explicit --project & --github-repo
+        fork_repo = "fork-owner/edtech-reconciliation-mart"
+        fork_project = "fork-gcp-proj"
+        fork_cmds: list[list[str]] = []
+
+        def _fake_fork_runner(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            fork_cmds.append(list(cmd))
+            if cmd[:2] == ["gh", "api"]:
+                assert cmd == ["gh", "api", f"repos/{fork_repo}/actions/runs/888999000"], cmd
+                payload = {
+                    "id": 888999000,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "event": "workflow_dispatch",
+                    "head_branch": "main",
+                    "head_sha": DEFAULT_SHA,
+                    "created_at": "2026-12-03T05:00:00Z",
+                    "path": ".github/workflows/dbt_ci.yml@refs/heads/main",
+                    "run_attempt": 1,
+                    "repository": {"full_name": fork_repo},
+                    "head_repository": {"full_name": fork_repo},
+                }
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+            if cmd[:3] == ["gh", "run", "download"]:
+                assert "--repo" in cmd and cmd[cmd.index("--repo") + 1] == fork_repo, cmd
+                dest = Path(cmd[cmd.index("--dir") + 1])
+                _write_fake_dbt_artifacts(
+                    dest,
+                    project=fork_project,
+                    ci_repository=fork_repo,
+                    ci_run_id="888999000",
+                    ci_sha=DEFAULT_SHA,
+                    ci_event_name="workflow_dispatch",
+                )
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            raise AssertionError(f"Unexpected gh command: {cmd}")
+
+        fork_export = exporter.run_export(
+            output_root=root / "exports_fork",
+            project=fork_project,
+            github_repo=fork_repo,
+            github_run_id="888999000",
+            client=good_client,
+            gh_runner=_fake_fork_runner,
+        )
+        assert fork_export["project"] == fork_project
+        assert fork_export["github_run_id"] == "888999000"
+        assert fork_export["run_source"] == "github_actions"
+        assert len(fork_cmds) == 2
 
     print("[PASS] Offline GitHub CI run selection, explicit run_id dispatch & eligibility checks")
 
@@ -1323,6 +1390,381 @@ def test_tableau_workbook_calculations_offline() -> None:
     print(f"[PASS] Tableau workbook formula syntax & field checks ({len(formula_matches)} formulas validated)")
 
 
+def _col_letters_to_index(letters: str) -> int:
+    idx = 0
+    for ch in letters:
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def _read_xlsx_workbook(xlsx_path: Path) -> dict[str, tuple[list[str], list[list[Any]]]]:
+    """Independently parse and validate an OOXML `.xlsx` archive using stdlib XML/Zip."""
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ns_pkg_rel = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+    parsed: dict[str, tuple[list[str], list[list[Any]]]] = {}
+    with zipfile.ZipFile(xlsx_path, "r") as zf:
+        names = set(zf.namelist())
+        for required in (
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+            "xl/styles.xml",
+        ):
+            assert required in names, f"Missing required OOXML archive part: {required}"
+
+        ET.fromstring(zf.read("[Content_Types].xml"))
+        ET.fromstring(zf.read("_rels/.rels"))
+        styles_root = ET.fromstring(zf.read("xl/styles.xml"))
+        cell_styles = styles_root.find(f"{{{ns_main}}}cellStyles")
+        assert cell_styles is not None, "Missing <cellStyles> element in xl/styles.xml"
+        normal_styles = [
+            el
+            for el in cell_styles.findall(f"{{{ns_main}}}cellStyle")
+            if el.attrib.get("name") == "Normal"
+            and el.attrib.get("xfId") == "0"
+            and el.attrib.get("builtinId") == "0"
+        ]
+        assert normal_styles, "Missing default Normal builtinId='0' cellStyle in xl/styles.xml"
+
+        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+        rel_targets = {
+            el.attrib["Id"]: el.attrib["Target"]
+            for el in rels_root.findall(f"{{{ns_pkg_rel}}}Relationship")
+        }
+
+        excel_epoch = date(1899, 12, 30)
+        sheets_parent = wb_root.find(f"{{{ns_main}}}sheets")
+        assert sheets_parent is not None
+        for sheet_el in sheets_parent.findall(f"{{{ns_main}}}sheet"):
+            sheet_name = sheet_el.attrib["name"]
+            assert 1 <= len(sheet_name) <= 31, f"Invalid worksheet name length: {sheet_name!r}"
+            rid = sheet_el.attrib[f"{{{ns_rel}}}id"]
+            member_path = f"xl/{rel_targets[rid].lstrip('/')}"
+            assert member_path in names, f"Missing worksheet XML: {member_path}"
+
+            ws_root = ET.fromstring(zf.read(member_path))
+            sheet_data = ws_root.find(f"{{{ns_main}}}sheetData")
+            assert sheet_data is not None
+
+            row_els = sheet_data.findall(f"{{{ns_main}}}row")
+            assert row_els, f"Worksheet {sheet_name!r} has no rows"
+
+            raw_rows: list[dict[int, Any]] = []
+            max_col = -1
+            for row_el in row_els:
+                row_map: dict[int, Any] = {}
+                for cell_el in row_el.findall(f"{{{ns_main}}}c"):
+                    coord = cell_el.attrib["r"]
+                    m_coord = re.fullmatch(r"([A-Z]+)([0-9]+)", coord)
+                    assert m_coord is not None, f"Invalid cell coordinate: {coord!r}"
+                    col_idx = _col_letters_to_index(m_coord.group(1))
+                    max_col = max(max_col, col_idx)
+
+                    cell_type = cell_el.attrib.get("t")
+                    style = cell_el.attrib.get("s")
+                    if cell_type == "inlineStr":
+                        t_el = cell_el.find(f"{{{ns_main}}}is/{{{ns_main}}}t")
+                        row_map[col_idx] = "" if t_el is None or t_el.text is None else t_el.text
+                    elif cell_type == "b":
+                        v_el = cell_el.find(f"{{{ns_main}}}v")
+                        assert v_el is not None and v_el.text in {"0", "1"}
+                        row_map[col_idx] = v_el.text == "1"
+                    else:
+                        v_el = cell_el.find(f"{{{ns_main}}}v")
+                        assert v_el is not None and v_el.text is not None
+                        if style == "1":
+                            row_map[col_idx] = excel_epoch + timedelta(days=int(v_el.text))
+                        elif style == "2":
+                            serial = Decimal(v_el.text)
+                            days_int = int(serial)
+                            frac_seconds = ((serial - Decimal(days_int)) * Decimal(86400)).quantize(Decimal("0.000001"))
+                            whole_secs = int(frac_seconds)
+                            micros = int((frac_seconds - Decimal(whole_secs)) * Decimal(1_000_000))
+                            base_dt = datetime.combine(excel_epoch + timedelta(days=days_int), datetime.min.time(), tzinfo=UTC)
+                            row_map[col_idx] = base_dt + timedelta(seconds=whole_secs, microseconds=micros)
+                        else:
+                            row_map[col_idx] = Decimal(v_el.text)
+                raw_rows.append(row_map)
+
+            width = max_col + 1
+            headers = [raw_rows[0].get(i) for i in range(width)]
+            data_rows = [[r.get(i) for i in range(width)] for r in raw_rows[1:]]
+            parsed[sheet_name] = (headers, data_rows)
+
+    return parsed
+
+
+def test_xlsx_packager_offline() -> None:
+    """Verify OOXML .xlsx packaging fidelity, edge-case values, and atomic non-overwrite guards."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        target_dir = root / "target"
+        _write_fake_dbt_artifacts(target_dir, generated_at="2026-12-03T05:00:00Z")
+        exports_root = root / "exports"
+
+        sample_rows = _sample_mart_rows()
+        # Inject edge cases: leading-zero string, Unicode line separator U+2028,
+        # embedded newline, padded whitespace + XML chars, null date/timestamp
+        sample_rows["dim_students"][0]["first_converted_lead_id"] = "New\u2028York"
+        sample_rows["dim_students"][0]["acquisition_channel"] = "00123 <&> 'padded' "
+        sample_rows["dim_students"][0]["student_sk"] = "06e456"
+        sample_rows["fct_enrollments"][0]["student_sk"] = "06e456"
+        sample_rows["fct_enrollments"][0]["cohort_id"] = "Cohort A\nCohort B"
+        sample_rows["fct_enrollments"][0]["first_billing_event_at_utc"] = None
+
+        good_client = FakeExportBigQueryClient(
+            snapshot_ts=datetime(2026, 12, 3, 5, 1, 0, tzinfo=UTC),
+            table_modified=datetime(2026, 12, 3, 4, 59, 55, tzinfo=UTC),
+            table_rows=sample_rows,
+        )
+        res = exporter.run_export(
+            output_root=exports_root,
+            dbt_target_dir=target_dir,
+            project="fake-project",
+            client=good_client,
+        )
+        latest_dir = (exports_root / "latest").resolve()
+        xlsx_path = latest_dir / xlsx_exporter.XLSX_FILENAME
+        assert xlsx_path.is_file()
+        assert res["xlsx_workbook"]["sha256"] == _file_sha256(xlsx_path)
+
+        # Standard Python csv.reader must see 1 data row on dim_students with New\u2028York intact
+        with (latest_dir / "dim_students.csv").open("r", encoding="utf-8", newline="") as stu_csv_handle:
+            stu_csv_rows = list(csv.DictReader(stu_csv_handle))
+        assert len(stu_csv_rows) == 1
+        assert stu_csv_rows[0]["first_converted_lead_id"] == "New\u2028York"
+
+        sheets = _read_xlsx_workbook(xlsx_path)
+        assert list(sheets.keys()) == [name for name, _, _ in exporter.ALL_TABLEAU_SHEET_SPECS]
+
+        stu_headers, stu_rows = sheets["dim_students"]
+        assert stu_headers == [col for col, _ in exporter.MART_SPECS[0].columns]
+        assert len(stu_rows) == 1
+        assert stu_rows[0][0] == "06e456"
+        assert stu_rows[0][2] == "New\u2028York"
+        assert stu_rows[0][3] == "00123 <&> 'padded' "
+
+        enr_headers, enr_rows = sheets["fct_enrollments"]
+        assert enr_headers == [col for col, _ in exporter.MART_SPECS[2].columns]
+        idx_map = {col: i for i, col in enumerate(enr_headers)}
+        assert len(enr_rows) == 1
+        assert enr_rows[0][idx_map["cohort_id"]] == "Cohort A\nCohort B"
+        assert enr_rows[0][idx_map["enrolled_month_local"]] == date(2025, 1, 1)
+        assert enr_rows[0][idx_map["enrolled_date_utc"]] == date(2025, 1, 15)
+        assert enr_rows[0][idx_map["enrolled_at_utc"]] == datetime(2025, 1, 15, 12, 0, 0, tzinfo=UTC)
+        assert enr_rows[0][idx_map["is_current_active"]] is True
+        assert enr_rows[0][idx_map["is_completed"]] is False
+        assert enr_rows[0][idx_map["discount_usd"]] == Decimal("0")
+        assert enr_rows[0][idx_map["first_billing_event_at_utc"]] is None
+
+        sum_headers, sum_rows = sheets["dbt_run_summary"]
+        assert sum_headers == list(exporter.DBT_SUMMARY_COLUMNS)
+        assert sum_rows[0][0] == "github_actions"
+        assert sum_rows[0][1] == "123456789"
+        assert sum_rows[0][9] == date(2026, 12, 3)
+
+        # Standalone packaging from verified export dir opens each CSV strictly once
+        open_counts: dict[str, int] = {}
+        orig_path_open = Path.open
+
+        def _counting_open(self_path: Path, *args: Any, **kwargs: Any) -> Any:
+            if self_path.parent == latest_dir and self_path.suffix == ".csv":
+                open_counts[self_path.name] = open_counts.get(self_path.name, 0) + 1
+            return orig_path_open(self_path, *args, **kwargs)
+
+        standalone_out = root / "standalone.xlsx"
+        Path.open = _counting_open  # type: ignore[method-assign]
+        try:
+            standalone_meta = xlsx_exporter.package_verified_export_dir(
+                exports_root / "latest",
+                standalone_out,
+                exporter.ALL_TABLEAU_SHEET_SPECS,
+            )
+        finally:
+            Path.open = orig_path_open  # type: ignore[method-assign]
+        assert standalone_meta["total_rows"] == 7
+        assert open_counts == {csv_name: 1 for _, csv_name, _ in exporter.ALL_TABLEAU_SHEET_SPECS}, open_counts
+        standalone_sheets = _read_xlsx_workbook(standalone_out)
+        assert len(standalone_sheets["dim_students"][1]) == 1
+        assert standalone_sheets["dim_students"][1][0][2] == "New\u2028York"
+        assert standalone_sheets["fct_enrollments"][1][0][idx_map["cohort_id"]] == "Cohort A\nCohort B"
+
+        # Non-overwrite guard preserves existing file
+        sentinel_out = root / "already_exists.xlsx"
+        sentinel_out.write_bytes(b"KEEP_EXISTING_BYTES")
+        _expect_raises(
+            lambda: xlsx_exporter.package_verified_export_dir(
+                exports_root / "latest",
+                sentinel_out,
+                exporter.ALL_TABLEAU_SHEET_SPECS,
+            ),
+            FileExistsError,
+            "refuse overwriting existing xlsx output",
+        )
+        assert sentinel_out.read_bytes() == b"KEEP_EXISTING_BYTES"
+
+        # Tampered same-header, same-row-count CSV detected in-stream before publishing output
+        tampered_dir = root / "tampered_export"
+        shutil.copytree(latest_dir, tampered_dir)
+        courses_text = (tampered_dir / "dim_courses.csv").read_text(encoding="utf-8")
+        assert ",C01," in courses_text
+        (tampered_dir / "dim_courses.csv").write_text(courses_text.replace(",C01,", ",C99,"), encoding="utf-8")
+        tampered_out = root / "tampered_out.xlsx"
+        _expect_raises(
+            lambda: xlsx_exporter.package_verified_export_dir(
+                tampered_dir,
+                tampered_out,
+                exporter.ALL_TABLEAU_SHEET_SPECS,
+            ),
+            AssertionError,
+            "same-row-count tampered CSV SHA mismatch before xlsx packaging",
+        )
+        assert not tampered_out.exists()
+
+        # Post-os.link temp unlink failure warns cleanly without failing publication or masking errors
+        orig_path_unlink = Path.unlink
+
+        def _failing_tmp_unlink(self_path: Path, *args: Any, **kwargs: Any) -> None:
+            if ".tmp_" in self_path.name:
+                raise PermissionError("simulated post-link unlink error")
+            orig_path_unlink(self_path, *args, **kwargs)
+
+        postlink_warnings: list[str] = []
+        postlink_out = root / "postlink_ok.xlsx"
+        Path.unlink = _failing_tmp_unlink  # type: ignore[method-assign]
+        try:
+            postlink_meta = xlsx_exporter.package_verified_export_dir(
+                exports_root / "latest",
+                postlink_out,
+                exporter.ALL_TABLEAU_SHEET_SPECS,
+                cleanup_warnings_out=postlink_warnings,
+            )
+            assert postlink_out.is_file()
+            assert postlink_meta["sha256"] == _file_sha256(postlink_out)
+            assert len(postlink_warnings) == 1 and "simulated post-link unlink error" in postlink_warnings[0]
+
+            err_warnings: list[str] = []
+            _expect_raises(
+                lambda: xlsx_exporter.package_verified_export_dir(
+                    tampered_dir,
+                    root / "tampered_with_unlink_err.xlsx",
+                    exporter.ALL_TABLEAU_SHEET_SPECS,
+                    cleanup_warnings_out=err_warnings,
+                ),
+                AssertionError,
+                "temp unlink error must not mask original verification error",
+            )
+            assert len(err_warnings) == 1 and "simulated post-link unlink error" in err_warnings[0]
+        finally:
+            Path.unlink = orig_path_unlink  # type: ignore[method-assign]
+
+        # Pre-1900-03-01 date explicitly rejected
+        pre1900_dir = root / "pre1900_csv"
+        pre1900_dir.mkdir()
+        shutil.copytree(latest_dir, pre1900_dir, dirs_exist_ok=True)
+        bad_csv = pre1900_dir / "bad_dates.csv"
+        bad_csv.write_text("d\n1899-12-31\n", encoding="utf-8")
+        _expect_raises(
+            lambda: xlsx_exporter.write_xlsx_bundle(
+                pre1900_dir,
+                root / "pre1900.xlsx",
+                [("bad_dates", "bad_dates.csv", (("d", "DATE"),))],
+            ),
+            ValueError,
+            "pre-1900-03-01 date rejected",
+        )
+
+    print("[PASS] Offline OOXML .xlsx packager fidelity, single-open hashing, unlink isolation & non-overwrite checks")
+
+
+def test_markdown_relative_links_offline() -> None:
+    """Verify all relative links across repo markdown docs resolve cleanly and README steps are consistent."""
+    doc_files = (
+        REPO_ROOT / "README.md",
+        REPO_ROOT / "POSTMORTEM.md",
+        REPO_ROOT / "CHECKLIST.md",
+        REPO_ROOT / "PROJECT_SPEC.md",
+        REPO_ROOT / "tableau" / "TABLEAU_WORKBOOK_SPEC.md",
+        REPO_ROOT / "docs" / "walkthrough_script.md",
+    )
+    checked_links = 0
+    for doc_path in doc_files:
+        text = doc_path.read_text(encoding="utf-8")
+        for target in re.findall(r"\[[^\]]+\]\(([^)\s]+)\)", text):
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            rel = target.split("#", 1)[0]
+            resolved = (doc_path.parent / rel).resolve()
+            assert resolved.exists(), f"Broken relative link in {doc_path.name}: {target!r} -> {resolved}"
+            checked_links += 1
+
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    for required_cmd in (
+        "GCP_PROJECT_ID",
+        "raw_edtech",
+        ".venv/bin/dbt deps",
+        "--allow-local-dbt-run",
+        "gh workflow run dbt_ci.yml",
+        '--repo "$GITHUB_REPO"',
+        '--github-repo "$GITHUB_REPO"',
+    ):
+        assert required_cmd in readme_text, f"Missing {required_cmd!r} in README.md"
+    assert "--limit 1 --json databaseId" not in readme_text
+
+    env_override = {
+        **os.environ,
+        "GCP_PROJECT_ID": "custom-edtech-proj",
+        "GITHUB_REPO": "fork-owner/edtech-reconciliation-mart",
+    }
+    proj_check = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import bq_utils, ci_bigquery_fixture_dataset, export_marts_for_tableau, verify_negative_validation_cases; "
+                "assert bq_utils.DEFAULT_PROJECT == 'custom-edtech-proj'; "
+                "assert ci_bigquery_fixture_dataset.DEFAULT_PROJECT == 'custom-edtech-proj'; "
+                "assert verify_negative_validation_cases.DEFAULT_PROJECT == 'custom-edtech-proj'; "
+                "assert export_marts_for_tableau.DEFAULT_PROJECT == 'custom-edtech-proj'; "
+                "assert export_marts_for_tableau.DEFAULT_GITHUB_REPO == 'fork-owner/edtech-reconciliation-mart'"
+            ),
+        ],
+        cwd=str(REPO_ROOT),
+        env={**env_override, "PYTHONPATH": str(REPO_ROOT / "scripts")},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert proj_check.returncode == 0
+
+    whitespace_env = {**os.environ, "GCP_PROJECT_ID": "   ", "GITHUB_REPO": "   "}
+    ws_check = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import bq_utils, ci_bigquery_fixture_dataset, export_marts_for_tableau, verify_negative_validation_cases; "
+                "assert bq_utils.DEFAULT_PROJECT == 'johnserra'; "
+                "assert ci_bigquery_fixture_dataset.DEFAULT_PROJECT == 'johnserra'; "
+                "assert verify_negative_validation_cases.DEFAULT_PROJECT == 'johnserra'; "
+                "assert export_marts_for_tableau.DEFAULT_GITHUB_REPO == 'johnserra/edtech-reconciliation-mart'"
+            ),
+        ],
+        cwd=str(REPO_ROOT),
+        env={**whitespace_env, "PYTHONPATH": str(REPO_ROOT / "scripts")},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert ws_check.returncode == 0
+
+    print(f"[PASS] Markdown relative links ({checked_links} links), shared GCP_PROJECT_ID & README checks")
+
+
 def _file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -1396,6 +1838,20 @@ def verify_live_tableau_export() -> None:
         kpi_totals["total_net_cash_including_orphans_usd"]
     )
 
+    xlsx_meta = disk_manifest["xlsx_workbook"]
+    xlsx_path = resolved_dir / xlsx_meta["filename"]
+    assert xlsx_path.is_file()
+    assert _file_sha256(xlsx_path) == xlsx_meta["sha256"]
+    assert xlsx_meta["sheets"] == {
+        "dim_students": 40713,
+        "dim_courses": 10,
+        "fct_enrollments": 90000,
+        "fct_lead_conversion": 120,
+        "fct_revenue_reconciliation": 127,
+        "dbt_run_summary": 1,
+    }
+    assert xlsx_meta["total_rows"] == 130971
+
     assert len(summary_rows) == 1
     assert summary_rows[0]["run_source"] == "local"
     assert summary_rows[0]["github_run_id"] == ""
@@ -1454,6 +1910,8 @@ def main(argv: list[str] | None = None) -> None:
     test_github_ci_run_selection_offline()
     test_ci_helper_offline()
     test_tableau_workbook_calculations_offline()
+    test_xlsx_packager_offline()
+    test_markdown_relative_links_offline()
 
     if not args.offline_only:
         verify_live_tableau_export()

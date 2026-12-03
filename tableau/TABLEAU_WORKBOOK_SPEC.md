@@ -1,18 +1,24 @@
 # Tableau Public Workbook Specification
 
-Because free **Tableau Public** connects to flat file extracts (`.csv`) or Google Sheets rather than direct live BigQuery connections, run [export_marts_for_tableau.py](../scripts/export_marts_for_tableau.py) after GitHub Actions CI passes on `main` to publish verified, CI-provenanced CSVs under `data/exports/latest/`:
+Because free **Tableau Public** connects to flat file extracts (`.csv` / `.xlsx`) or Google Sheets rather than direct live BigQuery connections, run [export_marts_for_tableau.py](../scripts/export_marts_for_tableau.py) after GitHub Actions CI passes on `main` to publish verified, CI-provenanced CSVs **and** a unified schema-typed 6-sheet Excel workbook (`edtech_reconciliation_tableau.xlsx`) under `data/exports/latest/`:
 
 ```bash
 PYTHONPATH=scripts .venv/bin/python scripts/export_marts_for_tableau.py --fetch-latest-ci
 ```
 
-To pin a specific successful `main` (`push` or `workflow_dispatch`) workflow run instead of auto-selecting the latest, pass `--github-run-id <run_id>`. For pre-CI local development exports before Actions artifacts exist, pass `--allow-local-dbt-run` (which records `run_source = "local"` and leaves `github_run_id` and `last_ci_run_*` blank so local runs never spoof CI dates).
+To pin a specific successful `main` (`push` or `workflow_dispatch`) workflow run instead of auto-selecting the latest, pass `--github-run-id <run_id>` (and `--github-repo OWNER/REPO` when fetching CI artifacts from a fork). For pre-CI local development exports before Actions artifacts exist, pass `--allow-local-dbt-run` (which records `run_source = "local"` and leaves `github_run_id` and `last_ci_run_*` blank so local runs never spoof CI dates). To repackage an existing verified export directory standalone, run:
+
+```bash
+PYTHONPATH=scripts .venv/bin/python scripts/xlsx_exporter.py \
+  --export-dir data/exports/latest \
+  --output /tmp/edtech_reconciliation_tableau.xlsx
+```
 
 ---
 
 ## 1. Data Sources & Logical Layer Relationships
 
-Connect Tableau Public to the six exported CSVs in `data/exports/latest/`:
+Upload `data/exports/latest/edtech_reconciliation_tableau.xlsx` directly into **Tableau Public Web Authoring** (`https://public.tableau.com` -> **Create a Viz** via single drag-and-drop), or connect to the six individual CSVs in `data/exports/latest/`:
 
 1. **Enrollment Star Model (Multi-table Logical Data Source: `EdTech_Enrollments_Star`)**
    - Base table: `fct_enrollments.csv` (`90,000` rows — grain: 1 row per `enrollment_id`)
@@ -85,3 +91,16 @@ Built from `fct_revenue_reconciliation.csv` and `dbt_run_summary.csv`.
 - `[c_Bridge_Unpaid_Impact_USD]`: `-SUM([unpaid_change_usd])`
 - `[c_Orphan_Action_Required_Rows]`: `SUM(IIF([reconciliation_status] = "action_required", 1, 0))`
 - `[c_Test_Pass_Rate_Formatted]`: `IF SUM([total_tests]) <> 0 THEN SUM([passed_tests]) / SUM([total_tests]) END`
+
+---
+
+## 4. Tableau Public Web Authoring Build & Publish Steps
+
+1. Sign in to `https://public.tableau.com` and click **Create a Viz** to open Web Authoring.
+2. Drag and drop `data/exports/latest/edtech_reconciliation_tableau.xlsx` (all 6 sheets, `130,971` rows total).
+3. On the **Data Source** canvas (`EdTech_Enrollments_Star`), drag `fct_enrollments` first, relate `dim_students` on `student_sk = student_sk`, and relate `dim_courses` on `course_sk = course_sk`.
+4. Add three separate data sources from the uploaded `.xlsx` so standalone grains never fan out: `fct_revenue_reconciliation`, `fct_lead_conversion`, and `dbt_run_summary`.
+5. Create `[p_Executive_Metric]` and the 14 `[c_*]` calculated fields listed in Sections 2 and 3.
+6. Build **Tab 1 — Executive EdTech Health** (KPI banner, dual aligned monthly trend sheets, channel conversion + blended CAC bar/scatter, student-level `FIXED` LOD track/academy LTV breakdown).
+7. Build **Tab 2 — Reconciliation & Data Quality Monitor** (naive vs grain-safe tuition comparison, tuition-to-cash waterfall bridge with `'Unassigned'` orphans highlighted, suppressed retry count + timezone cutoff shift panel, and `dbt_run_summary` CI status card).
+8. Preview both **Desktop** and **Phone** device layouts, click **Save to Tableau Public**, enable **Show Sheets as Tabs**, and copy the public share URL into `README.md` and `CHECKLIST.md`.

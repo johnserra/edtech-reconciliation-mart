@@ -26,7 +26,7 @@ DBT_PROJECT_DIR = REPO_ROOT / "dbt_project"
 SEEDS_DIR = DBT_PROJECT_DIR / "seeds"
 DBT_BIN = REPO_ROOT / ".venv" / "bin" / "dbt"
 
-DEFAULT_PROJECT = "johnserra"
+DEFAULT_PROJECT = (os.environ.get("GCP_PROJECT_ID") or "").strip() or "johnserra"
 DEFAULT_LOCATION = "US"
 DEFAULT_KEYFILE = Path.home() / ".config" / "gcloud" / "keys" / "johnserra-edtech-dbt-sa.json"
 
