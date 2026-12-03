@@ -16,13 +16,13 @@
 - [x] Build grain-safe intermediate models (`int_enrollment_revenue_bridge`, `int_orphan_billing_events`)
 - [x] Build marts (`dim_students`, `dim_courses`, `fct_enrollments`, `fct_revenue_reconciliation`, `fct_lead_conversion`)
 - [x] Build on the fixture target and compare complete monthly rows, event identities, current active count, and lead cohorts with the fixture expectations in the spec.
-- [ ] After fixture checks pass, implement the seeded generator and loader, write `docs/injected_defects_manifest.json`, load the three raw tables and rebuild against them.
-- [ ] Run `docs/bigquery_benchmark.sql` (query cache OFF) comparing unpartitioned vs. partitioned/clustered `fct_enrollments` and record exact bytes scanned
+- [x] After fixture checks pass, implement the seeded generator and loader, write `docs/injected_defects_manifest.json`, load the three raw tables and rebuild against them.
+- [x] Run `docs/bigquery_benchmark.sql` (query cache OFF) comparing unpartitioned vs. partitioned/clustered `fct_enrollments` and record exact bytes scanned
 
 ### Days 6–7: `dbt` Tests, CI & Hosted Lineage Docs
 - [x] Add `schema.yml` tests (`unique`, `not_null`, `relationships`, `accepted_values`) + model/column descriptions
-- [ ] Add the grain, ledger and tuition-bridge reconciliation tests in `dbt_project/tests/` and verify `dbt build` passes 100%
-- [ ] Verify reconciliation totals match `docs/injected_defects_manifest.json`
+- [x] Add the grain, ledger and tuition-bridge reconciliation tests in `dbt_project/tests/` and verify `dbt build` passes 100%
+- [x] Verify reconciliation totals match `docs/injected_defects_manifest.json`
 - [ ] Add GitHub Actions workflow (`.github/workflows/dbt_ci.yml`) to run `dbt parse` / `dbt test` (or `dbt build`) and publish `dbt docs` to GitHub Pages
 
 ---

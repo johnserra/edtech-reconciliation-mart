@@ -1,0 +1,25 @@
+{
+  "bytes_reduction_pct": 87.43,
+  "bytes_saved": 5414002,
+  "filter_predicate": "enrolled_date_utc BETWEEN '2025-07-01' AND '2025-09-30' AND course_track IN ('Data Analytics', 'Business English')",
+  "mb_after": 0.74,
+  "mb_before": 5.91,
+  "partitioned_clustered": {
+    "cache_hit": false,
+    "job_id": "62a9e0a4-303d-49f6-9a3e-c943730d4f3f",
+    "row_count": 4,
+    "slot_millis": 683,
+    "table": "johnserra.analytics_edtech.fct_enrollments",
+    "total_bytes_billed": 10485760,
+    "total_bytes_processed": 778136
+  },
+  "unpartitioned_baseline": {
+    "cache_hit": false,
+    "job_id": "799b1dba-5768-421f-8f70-80057c0c9323",
+    "row_count": 4,
+    "slot_millis": 24,
+    "table": "johnserra.analytics_edtech.fct_enrollments_unpartitioned_624bdea2e7e041b48fb6ed03506c67c6",
+    "total_bytes_billed": 10485760,
+    "total_bytes_processed": 6192138
+  }
+}
