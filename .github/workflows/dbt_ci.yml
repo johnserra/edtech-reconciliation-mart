@@ -1,0 +1,182 @@
+name: dbt CI & Docs
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-validate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    name: Validate dbt, Fixture Build & Warehouse Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install pinned dbt and BigQuery dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install dbt packages and run dbt parse (--warn-error)
+        run: |
+          python scripts/ci_bigquery_fixture_dataset.py write-syntax-profiles \
+            --profiles-dir "$RUNNER_TEMP/dbt_syntax_profiles"
+          dbt deps \
+            --project-dir dbt_project \
+            --profiles-dir "$RUNNER_TEMP/dbt_syntax_profiles"
+          dbt parse \
+            --warn-error \
+            --project-dir dbt_project \
+            --profiles-dir "$RUNNER_TEMP/dbt_syntax_profiles" \
+            --target dev \
+            --target-path "$RUNNER_TEMP/parse_dev"
+          dbt parse \
+            --warn-error \
+            --project-dir dbt_project \
+            --profiles-dir "$RUNNER_TEMP/dbt_syntax_profiles" \
+            --target fixture \
+            --target-path "$RUNNER_TEMP/parse_fixture"
+
+      - name: Run offline CI & Tableau export regression checks
+        run: |
+          PYTHONPATH=scripts python scripts/verify_tableau_exports.py --offline-only
+
+      - name: Provision BigQuery credentials and isolated CI fixture dataset
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          if [ -z "$GCP_SA_KEY" ]; then
+            echo "::error::GCP_SA_KEY secret is not configured; refusing to skip warehouse verification."
+            exit 1
+          fi
+          keyfile="$RUNNER_TEMP/gcp-sa-key.json"
+          (
+            umask 077
+            printf '%s' "$GCP_SA_KEY" > "$keyfile"
+          )
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$keyfile" >> "$GITHUB_ENV"
+          PYTHONPATH=scripts python scripts/ci_bigquery_fixture_dataset.py provision \
+            --profiles-dir "$RUNNER_TEMP/dbt_profiles" \
+            --keyfile "$keyfile" \
+            --github-env "$GITHUB_ENV"
+
+      - name: Run isolated end-to-end fixture dbt build
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          dbt build \
+            --full-refresh \
+            --warn-error \
+            --project-dir dbt_project \
+            --profiles-dir "$RUNNER_TEMP/dbt_profiles" \
+            --target fixture \
+            --target-path "$RUNNER_TEMP/target_fixture"
+
+      - name: Run live BigQuery warehouse dbt tests (dev target)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          dbt test \
+            --warn-error \
+            --project-dir dbt_project \
+            --profiles-dir "$RUNNER_TEMP/dbt_profiles" \
+            --target dev \
+            --target-path "$RUNNER_TEMP/target_dev_test"
+
+      - name: Stage dev dbt test artifacts with CI provenance
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          PYTHONPATH=scripts python scripts/ci_bigquery_fixture_dataset.py stage-ci-artifacts \
+            --test-target-dir "$RUNNER_TEMP/target_dev_test" \
+            --output-dir "$RUNNER_TEMP/ci_dev_test_artifacts" \
+            --github-repository "$GITHUB_REPOSITORY" \
+            --github-workflow "$GITHUB_WORKFLOW" \
+            --github-run-id "$GITHUB_RUN_ID" \
+            --github-run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --github-sha "$GITHUB_SHA" \
+            --github-ref "$GITHUB_REF" \
+            --github-event-name "$GITHUB_EVENT_NAME"
+
+      - name: Upload dev dbt test artifacts
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-dev-test-artifacts
+          path: ${{ runner.temp }}/ci_dev_test_artifacts
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+      - name: Generate and validate dbt docs site bundle
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          dbt docs generate \
+            --warn-error \
+            --project-dir dbt_project \
+            --profiles-dir "$RUNNER_TEMP/dbt_profiles" \
+            --target dev \
+            --target-path "$RUNNER_TEMP/target_docs"
+          PYTHONPATH=scripts python scripts/ci_bigquery_fixture_dataset.py stage-pages \
+            --docs-target-dir "$RUNNER_TEMP/target_docs" \
+            --output-dir "$RUNNER_TEMP/site_dist"
+
+      - name: Configure GitHub Pages
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/configure-pages@v5
+
+      - name: Upload dbt docs Pages artifact
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site_dist
+
+      - name: Always cleanup isolated CI fixture dataset and temp credentials
+        if: always()
+        run: |
+          status=0
+          if [ "${CI_FIXTURE_DATASET_OWNED:-}" = "true" ] && [ -n "${CI_FIXTURE_DATASET:-}" ]; then
+            PYTHONPATH=scripts python scripts/ci_bigquery_fixture_dataset.py cleanup \
+              --dataset-id "$CI_FIXTURE_DATASET" \
+              --owned true || status=$?
+          fi
+          rm -rf "$RUNNER_TEMP/gcp-sa-key.json" "$RUNNER_TEMP/dbt_profiles"
+          exit "$status"
+
+  deploy_docs:
+    name: Deploy dbt docs to GitHub Pages
+    needs: validate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

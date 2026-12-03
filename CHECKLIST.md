@@ -23,14 +23,14 @@
 - [x] Add `schema.yml` tests (`unique`, `not_null`, `relationships`, `accepted_values`) + model/column descriptions
 - [x] Add the grain, ledger and tuition-bridge reconciliation tests in `dbt_project/tests/` and verify `dbt build` passes 100%
 - [x] Verify reconciliation totals match `docs/injected_defects_manifest.json`
-- [ ] Add GitHub Actions workflow (`.github/workflows/dbt_ci.yml`) to run `dbt parse` / `dbt test` (or `dbt build`) and publish `dbt docs` to GitHub Pages
+- [x] Add GitHub Actions workflow (`.github/workflows/dbt_ci.yml`) to run `dbt parse` / `dbt test` (or `dbt build`) and publish `dbt docs` to GitHub Pages
 
 ---
 
 ## Week 2 — Tableau Public + Polish + Interview Pack
 
 ### Days 8–10: Mart Export & Tableau Public Workbook
-- [ ] Write `scripts/export_marts_for_tableau.py` (exports `dim_students`, `dim_courses`, `fct_enrollments`, `fct_revenue_reconciliation` including retry counts, `fct_lead_conversion`, and `dbt` test summary CSVs)
+- [x] Write `scripts/export_marts_for_tableau.py` (exports `dim_students`, `dim_courses`, `fct_enrollments`, `fct_revenue_reconciliation` including retry counts, `fct_lead_conversion`, and `dbt` test summary CSVs)
 - [ ] Build **Tab 1 — Executive EdTech Health** in Tableau Public (KPI cards, metric-selector parameter, channel conversion, `FIXED` LOD LTV chart)
 - [ ] Build **Tab 2 — Reconciliation & Data Quality Monitor** (list tuition fan-out comparison, tuition-to-cash bridge, orphan and cutoff diagnostics, `dbt` test pass summary)
 - [ ] Publish live workbook to Tableau Public and verify desktop + mobile readability
