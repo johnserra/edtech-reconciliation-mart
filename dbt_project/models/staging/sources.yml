@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: raw_edtech
+    description: "Raw EdTech operational tables loaded into BigQuery from LMS, Billing, and CRM extracts."
+    database: "{{ target.project }}"
+    schema: "{{ var('raw_dataset', 'raw_edtech') }}"
+    tables:
+      - name: raw_lms_enrollments
+        description: "Raw LMS student enrollments with civil local enrollment timestamps and IANA timezone names."
+      - name: raw_billing_invoices
+        description: "Raw billing webhook deliveries including retries, installments, discounts, refunds, and chargebacks."
+      - name: raw_crm_leads
+        description: "Raw CRM lead acquisition and conversion events."

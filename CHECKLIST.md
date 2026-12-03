@@ -4,14 +4,14 @@
 
 ### Days 1–2: Environment, BigQuery & Synthetic Data
 - [x] Initialize git repo in `/home/johnserra/Projects/edtech-reconciliation-mart` and create public GitHub repository
-- [ ] Create Google Cloud project + BigQuery dataset (`raw_edtech` and `analytics_edtech`)
-- [ ] Decide BigQuery mode: card-free Sandbox vs. Free Tier with `$1` billing budget alert (see `PROJECT_SPEC.md` §5)
-- [ ] Create Python virtual environment (`uv venv` or `python3 -m venv .venv`) and install `dbt-bigquery`, `google-cloud-bigquery`, `pandas`, `numpy`, `pyarrow`
+- [x] Create Google Cloud project + BigQuery dataset (`raw_edtech` and `analytics_edtech`)
+- [x] Decide BigQuery mode: card-free Sandbox vs. Free Tier with `$1` billing budget alert (see `PROJECT_SPEC.md` §5)
+- [x] Create Python virtual environment (`uv venv` or `python3 -m venv .venv`) and install `dbt-bigquery`, `google-cloud-bigquery`, `pandas`, `numpy`, `pyarrow`
 - [x] Add hand-calculated LMS, billing, CRM and monthly expected-result seeds.
-- [ ] Configure a fixture target that maps the three source tables to the checked-in seeds.
+- [x] Configure a fixture target that maps the three source tables to the checked-in seeds.
 
 ### Days 3–5: `dbt` Star Schema & BigQuery Optimization
-- [ ] Initialize `dbt_project/` (`dbt init` / `profiles.yml` outside repo + `packages.yml` with `dbt-labs/dbt_utils`)
+- [x] Initialize `dbt_project/` (`dbt init` / `profiles.yml` outside repo + `packages.yml` with `dbt-labs/dbt_utils`)
 - [ ] Build staging models (`stg_lms_enrollments`, `stg_billing_invoices`, `stg_crm_leads`)
 - [ ] Build grain-safe intermediate models (`int_enrollment_revenue_bridge`, `int_orphan_billing_events`)
 - [ ] Build marts (`dim_students`, `dim_courses`, `fct_enrollments`, `fct_revenue_reconciliation`, `fct_lead_conversion`)

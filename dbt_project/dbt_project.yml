@@ -1,0 +1,75 @@
+name: 'edtech_reconciliation_mart'
+version: '1.0.0'
+config-version: 2
+
+profile: 'edtech_reconciliation_mart'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  edtech_reconciliation_mart:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: view
+    marts:
+      +materialized: table
+
+seeds:
+  edtech_reconciliation_mart:
+    +quote_columns: false
+    fixture_enrollments:
+      +column_types:
+        enrollment_id: string
+        student_id: string
+        course_id: string
+        course_track: string
+        cohort_id: string
+        enrolled_at_local: string
+        timezone_name: string
+        list_tuition_usd: numeric
+        enrollment_status: string
+        lessons_completed: int64
+        total_lessons: int64
+        updated_at_utc: timestamp
+    fixture_billing:
+      +column_types:
+        invoice_event_id: string
+        enrollment_id: string
+        student_id: string
+        event_type: string
+        installment_number: int64
+        amount_usd: numeric
+        currency: string
+        event_timestamp_utc: timestamp
+        webhook_received_at_utc: timestamp
+    fixture_leads:
+      +column_types:
+        lead_id: string
+        student_id: string
+        acquisition_channel: string
+        acquisition_cost_usd: numeric
+        lead_created_at_utc: timestamp
+        converted_at_utc: timestamp
+    fixture_expected_monthly:
+      +column_types:
+        reconciliation_month_utc: date
+        course_track: string
+        new_enrollments: int64
+        naive_join_tuition_usd: numeric
+        list_tuition_usd: numeric
+        discount_usd: numeric
+        unpaid_change_usd: numeric
+        refund_usd: numeric
+        chargeback_usd: numeric
+        net_cash_usd: numeric
+        local_minus_utc_tuition_usd: numeric
