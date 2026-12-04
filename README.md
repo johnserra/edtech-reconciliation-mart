@@ -11,7 +11,7 @@ An end-to-end analytics engineering and BI portfolio project that reconciles mul
 In real EdTech and B2B organizations, revenue and active-student counts rarely match across the LMS, billing system, and CRM due to webhook retries, one-to-many installment fan-out, orphan refunds, and timezone cutoff drift. This project demonstrates a **Grain First** reconciliation architecture across the modern analytics stack:
 
 - **`dbt Core` (`staging` -> `intermediate` -> `marts`):** Star-schema modeling, surrogate keys, schema contracts, `dbt` unit tests, custom singular reconciliation tests, and hosted `dbt docs` lineage.
-- **`Google BigQuery`:** Explicit raw schemas, transactional multi-statement publication (`BEGIN TRANSACTION ... ASSERT ... COMMIT`), `DATE` partitioning (`enrolled_date_utc`) + clustering (`course_track, cohort_id`) on `fct_enrollments`, and measured cache-disabled bytes-scanned reduction.
+- **`Google BigQuery`:** Explicit raw schemas, transactional multi-statement publication (`BEGIN TRANSACTION ... ASSERT ... COMMIT`), `DATE` partitioning (`enrolled_date_utc`) + clustering (`course_track, cohort_id`) on `fct_enrollments`, and measured cache-disabled bytes-processed reduction.
 - **`Tableau Public`:** Single-file 6-sheet `.xlsx` (`edtech_reconciliation_tableau.xlsx`) and versioned CSV export pipeline with GitHub Actions CI provenance, supporting interactive metric selection, `FIXED` LOD student LTV analysis, and full tuition-to-cash reconciliation monitoring.
 
 ---
@@ -54,7 +54,7 @@ Google BigQuery — analytics_edtech
 ## Tableau Public Dashboards
 
 ### Tab 1 — Executive EdTech Health
-Tracks active learner cohorts (`27,563`), completion rate (`53.55%`), grain-safe net cash collected (`$107,777,994` across Dec 2025's `$4.55M` final cohort plus Jan–Feb 2026 post-cohort billing runoff), `FIXED` LOD student LTV by track, and blended CRM acquisition CAC.
+Tracks active enrollments (`27,563`, held by `20,964` distinct students), completion rate (`53.55%`), grain-safe net cash collected (`$107,777,994` across Dec 2025's `$4.55M` final cohort plus Jan–Feb 2026 post-cohort billing runoff), `FIXED` LOD student LTV by track, and blended CRM acquisition CAC.
 
 ![Tab 1 — Executive EdTech Health](docs/images/tableau_tab1_executive_health.png)
 
@@ -73,8 +73,8 @@ Audits installment fan-out overstatement (`+$58,120,050` / `+48.38%` across a sh
 | Duplicate webhook invoice deliveries caught | `7,496` excess retries (`2.50%` of `299,822` rows) | `0` duplicate events in marts | `100%` deduplicated & logged |
 | Orphan refunds isolated to `Unassigned` (`reason_code`) | `93` orphan refunds (`-$4,575.00`) | `100%` isolated & flagged `action_required` | Zero hidden cash discrepancy (`$107,777,993.87` net cash) |
 | Month-boundary timezone cutoff drift (`Europe/Istanbul` & `America/New_York`) | `400` / `12,741` boundary enrollments (`3.14%`) | Local vs UTC monthly diagnostic tracked per track | `$0.00` net full-range variance |
-| BigQuery bytes scanned (`docs/bigquery_benchmark.sql`, query cache OFF) | `6,192,138` bytes (`5.91 MB`) | `778,136` bytes (`0.74 MB`) | `-5,414,002` bytes (`-87.43%`) |
-| Automated `dbt` checks (`dev` / `fixture`) | — | `142 / 142` (`dev`) · `159 / 159` (`fixture`) | `100%` passing (plus `8 / 8` negative failure checks) |
+| BigQuery bytes processed (`docs/bigquery_benchmark.sql`, query cache OFF; partitioning + clustering combined, both jobs billed the `10 MiB` minimum) | `6,192,138` bytes (`5.91 MiB`) | `778,136` bytes (`0.74 MiB`) | `-5,414,002` bytes (`-87.43%`) |
+| Automated `dbt` checks (`dev` / `fixture`) | — | `142 / 142` (`dev`) · `159 / 159` (`fixture`) | `100%` passing (plus negative suite: clean baseline passes, `7 / 7` data mutations fail as expected) |
 
 ---
 
