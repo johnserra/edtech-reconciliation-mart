@@ -1689,7 +1689,6 @@ def test_markdown_relative_links_offline() -> None:
         REPO_ROOT / "CHECKLIST.md",
         REPO_ROOT / "PROJECT_SPEC.md",
         REPO_ROOT / "tableau" / "TABLEAU_WORKBOOK_SPEC.md",
-        REPO_ROOT / "docs" / "walkthrough_script.md",
     )
     checked_links = 0
     for doc_path in doc_files:

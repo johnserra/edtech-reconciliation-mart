@@ -46,7 +46,7 @@ Google BigQuery — analytics_edtech
 - **Hosted `dbt docs` (Lineage DAG):** https://johnserra.github.io/edtech-reconciliation-mart/
 - **GitHub Actions CI (`dbt CI & Docs`):** https://github.com/johnserra/edtech-reconciliation-mart/actions/workflows/dbt_ci.yml
 - **Tableau Public Workbook:** [Executive EdTech Health (Tab 1)](https://public.tableau.com/app/profile/john.serra1533/viz/EdTechRevenueLifecycleReconciliationMart/Dashboard1) · [Reconciliation & Data Quality Monitor (Tab 2)](https://public.tableau.com/app/profile/john.serra1533/viz/EdTechRevenueLifecycleReconciliationMart/Dashboard2)
-- **2-Minute Walkthrough Video:** `Pending recording (script ready in docs/walkthrough_script.md)`
+- **2-Minute Walkthrough Video:** `Pending publish`
 - **Case Study Article (`johnserra.com`):** `Pending publish`
 
 ---
@@ -192,5 +192,5 @@ edtech-reconciliation-mart/
 ├── dbt_project/               # dbt Core staging/intermediate/mart models, seeds, macros & tests
 ├── scripts/                   # Generator, atomic BQ loader, benchmark, exporters & test suites
 ├── tableau/                   # Tableau Public workbook build spec, LOD & calculated fields
-└── docs/                      # Benchmark SQL/results, injected defect manifest & walkthrough script
+└── docs/                      # Benchmark SQL/results, injected defect manifest & dashboard screenshots
 ```
