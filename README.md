@@ -1,6 +1,6 @@
 # EdTech Learner & Revenue Reconciliation Mart (`dbt` + `BigQuery` + `Tableau`)
 
-> **Status:** Week 1 & Data-Export Pipeline Complete — BigQuery marts reconciled (`142 / 142` `dev` tests, `159 / 159` `fixture` nodes), GitHub Actions CI + GitHub Pages `dbt docs` live, and Tableau export packager verified. Tableau Public workbook publishing, walkthrough video recording, and case-study post are queued next.
+> **Status:** Week 1, Data-Export Pipeline & Tableau Public Workbook Complete — BigQuery marts reconciled (`142 / 142` `dev` tests, `159 / 159` `fixture` nodes), GitHub Actions CI + GitHub Pages `dbt docs` live, and two-tab Tableau Public workbook published (desktop + mobile verified). Walkthrough video recording and case-study post are queued next.
 
 An end-to-end analytics engineering and BI portfolio project that reconciles multi-system EdTech data (LMS enrollments, billing invoices/refunds, and CRM leads) in **Google BigQuery** using **dbt Core**, automated data-quality tests, GitHub Actions CI, and **Tableau Public**.
 
@@ -45,9 +45,23 @@ Google BigQuery — analytics_edtech
 
 - **Hosted `dbt docs` (Lineage DAG):** https://johnserra.github.io/edtech-reconciliation-mart/
 - **GitHub Actions CI (`dbt CI & Docs`):** https://github.com/johnserra/edtech-reconciliation-mart/actions/workflows/dbt_ci.yml
-- **Tableau Public Workbook:** `Pending publish (upload data/exports/latest/edtech_reconciliation_tableau.xlsx per tableau/TABLEAU_WORKBOOK_SPEC.md)`
+- **Tableau Public Workbook:** [Executive EdTech Health (Tab 1)](https://public.tableau.com/app/profile/john.serra1533/viz/EdTechRevenueLifecycleReconciliationMart/Dashboard1) · [Reconciliation & Data Quality Monitor (Tab 2)](https://public.tableau.com/app/profile/john.serra1533/viz/EdTechRevenueLifecycleReconciliationMart/Dashboard2)
 - **2-Minute Walkthrough Video:** `Pending recording (script ready in docs/walkthrough_script.md)`
 - **Case Study Article (`johnserra.com`):** `Pending publish`
+
+---
+
+## Tableau Public Dashboards
+
+### Tab 1 — Executive EdTech Health
+Tracks active learner cohorts (`27,563`), completion rate (`53.55%`), grain-safe net cash collected (`$107,777,994` across Dec 2025's `$4.55M` final cohort plus Jan–Feb 2026 post-cohort billing runoff), `FIXED` LOD student LTV by track, and blended CRM acquisition CAC.
+
+![Tab 1 — Executive EdTech Health](docs/images/tableau_tab1_executive_health.png)
+
+### Tab 2 — Reconciliation & Data Quality Monitor
+Audits installment fan-out overstatement (`+$58,120,050` / `+48.38%` across a shared dollar axis), closes the list-tuition-to-net-cash bridge with `$0` residual (including `Change in unpaid tuition` and `93` orphan refunds totaling `-$4,575` isolated to `Unassigned`), tracks `7,496` deduplicated webhook retries, and surfaces `142 / 142` automated `dbt` CI test results.
+
+![Tab 2 — Reconciliation & Data Quality Monitor](docs/images/tableau_tab2_reconciliation_monitor.png)
 
 ---
 

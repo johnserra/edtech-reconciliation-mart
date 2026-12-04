@@ -31,12 +31,12 @@
 
 ### Days 8–10: Mart Export & Tableau Public Workbook
 - [x] Write `scripts/export_marts_for_tableau.py` (exports `dim_students`, `dim_courses`, `fct_enrollments`, `fct_revenue_reconciliation` including retry counts, `fct_lead_conversion`, and `dbt` test summary CSVs)
-- [ ] Build **Tab 1 — Executive EdTech Health** in Tableau Public (KPI cards, metric-selector parameter, channel conversion, `FIXED` LOD LTV chart)
-- [ ] Build **Tab 2 — Reconciliation & Data Quality Monitor** (list tuition fan-out comparison, tuition-to-cash bridge, orphan and cutoff diagnostics, `dbt` test pass summary)
-- [ ] Publish live workbook to Tableau Public and verify desktop + mobile readability
+- [x] Build **Tab 1 — Executive EdTech Health** in Tableau Public (KPI cards, metric-selector parameter, channel conversion, `FIXED` LOD LTV chart)
+- [x] Build **Tab 2 — Reconciliation & Data Quality Monitor** (list tuition fan-out comparison, tuition-to-cash bridge, orphan and cutoff diagnostics, `dbt` test pass summary)
+- [x] Publish live workbook to Tableau Public and verify desktop + mobile readability ([live workbook](https://public.tableau.com/app/profile/john.serra1533/viz/EdTechRevenueLifecycleReconciliationMart/Dashboard1))
 
 ### Days 11–12: One-Pager & Companion Article
-- [ ] Update `README.md` with real measured metrics, screenshots, live Tableau Public link, and hosted `dbt docs` URL
+- [x] Update `README.md` with real measured metrics, screenshots, live Tableau Public link, and hosted `dbt docs` URL
 - [ ] Publish companion walkthrough article on `johnserra.com` linking the GitHub repo, `dbt docs` DAG, and live Tableau dashboard
 
 ### Days 13–14: Walkthrough, Postmortem & Career-Ops Integration
