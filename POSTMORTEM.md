@@ -24,6 +24,6 @@
 
 ## 3. What I Would Change in Production
 
-- Replace flat CSV / `.xlsx` exports with a live **Tableau Cloud / Looker** connection over BigQuery marts accelerated by **BigQuery BI Engine** and incremental clustering (`materialized='incremental'`).
+- Replace flat CSV / `.xlsx` exports with live tools split by audience: **Lightdash** over `fct_enrollments` and `fct_lead_conversion` for leadership metrics (it reads the `dbt` project directly, so metric definitions live beside the tests), and **BigQuery Connected Sheets** over `fct_revenue_reconciliation` and `int_orphan_billing_events` for Finance's month-end bridge and orphan triage. Add **BigQuery BI Engine** and incremental models (`materialized='incremental'`) as volume grows.
 - Add `dbt` model contracts (`contract: { enforced: true }`) and **SCD Type 2 `dbt snapshot` tables** to preserve historical status transitions (`active` -> `completed` / `refunded`) instead of point-in-time extract overwrites.
 - Orchestrate scheduled raw ingestion and `dbt build` in **Cloud Composer / Dagster** with `dbt source freshness` SLAs and Slack alerts whenever `fct_revenue_reconciliation` flags any row `action_required`.
